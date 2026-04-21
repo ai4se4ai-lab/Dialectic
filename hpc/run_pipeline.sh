@@ -111,12 +111,35 @@ load_local_env() {
     fi
 }
 
+gpu_job_terminal_state() {
+    local jid="${1:?}"
+    local state
+    state=$(sacct -j "$jid" --format=State -n 2>/dev/null | head -1 | tr -d ' ' || true)
+    case "$state" in
+        FAILED*|CANCELLED*|TIMEOUT*|OUT_OF_MEMORY*|NODE_FAIL*|PREEMPTED*)
+            echo "$state"
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
 wait_for_endpoint_file() {
     local timeout="${1:?}"
+    local gpu_job_id="${2:-}"
     local elapsed=0
     while [[ $elapsed -lt $timeout ]]; do
         if [[ -f "$ENDPOINT_FILE" ]]; then
             return 0
+        fi
+        if [[ -n "$gpu_job_id" ]]; then
+            local term
+            if term=$(gpu_job_terminal_state "$gpu_job_id"); then
+                log_msg "ERROR: GPU job $gpu_job_id ended early with state: $term"
+                return 2
+            fi
         fi
         sleep "$CHECK_INTERVAL"
         elapsed=$((elapsed + CHECK_INTERVAL))
@@ -129,10 +152,15 @@ endpoint_health_ok() {
     if [[ -z "$base_url" ]]; then
         return 1
     fi
+    local root="${base_url%/v1}"
+    # Native Ollama endpoint (works across versions)
+    if curl -sf "${root}/api/tags" >/dev/null 2>&1; then
+        return 0
+    fi
+    # OpenAI-compatible endpoints (newer Ollama builds)
     if curl -sf "${base_url}/models" >/dev/null 2>&1; then
         return 0
     fi
-    local root="${base_url%/v1}"
     if [[ "$root" != "$base_url" ]] && curl -sf "${root}/v1/models" >/dev/null 2>&1; then
         return 0
     fi
@@ -141,10 +169,18 @@ endpoint_health_ok() {
 
 wait_for_endpoint_health() {
     local timeout="${1:?}"
+    local gpu_job_id="${2:-}"
     local elapsed=0
     while [[ $elapsed -lt $timeout ]]; do
         if endpoint_health_ok; then
             return 0
+        fi
+        if [[ -n "$gpu_job_id" ]]; then
+            local term
+            if term=$(gpu_job_terminal_state "$gpu_job_id"); then
+                log_msg "ERROR: GPU job $gpu_job_id ended while waiting for endpoint health (state: $term)"
+                return 2
+            fi
         fi
         sleep "$CHECK_INTERVAL"
         elapsed=$((elapsed + CHECK_INTERVAL))
@@ -341,16 +377,34 @@ log_msg ""
 
 if [[ "$MODE" == "full" ]]; then
     log_info "FULL mode enabled: waiting for endpoint file and health before research handoff."
-    if ! wait_for_endpoint_file "$WAIT_ENDPOINT_SEC"; then
-        log_msg "ERROR: Timed out waiting for endpoint file: $ENDPOINT_FILE"
+    # Do not use `if ! cmd; then rc=$?` — after `if !`, `$?` is not the exit code of `cmd`.
+    set +e
+    wait_for_endpoint_file "$WAIT_ENDPOINT_SEC" "$JOB_GPU"
+    wf_rc=$?
+    set -e
+    if [[ $wf_rc -ne 0 ]]; then
+        if [[ $wf_rc -eq 2 ]]; then
+            log_msg "ERROR: Aborting full mode because GPU job failed before endpoint file was produced."
+        else
+            log_msg "ERROR: Timed out waiting for endpoint file: $ENDPOINT_FILE"
+        fi
         log_msg "Check GPU job logs: tail -f $GPU_OUT"
         exit 1
     fi
     log_info "Endpoint file found. Sourcing: $ENDPOINT_FILE"
     # shellcheck disable=SC1090
     source "$ENDPOINT_FILE"
-    if ! wait_for_endpoint_health "$WAIT_ENDPOINT_SEC"; then
-        log_msg "ERROR: Endpoint health check failed for LLM_BASE_URL=${LLM_BASE_URL:-<unset>}"
+    set +e
+    wait_for_endpoint_health "$WAIT_ENDPOINT_SEC" "$JOB_GPU"
+    wh_rc=$?
+    set -e
+    if [[ $wh_rc -ne 0 ]]; then
+        if [[ $wh_rc -eq 2 ]]; then
+            log_msg "ERROR: GPU job ended while waiting for endpoint health."
+            log_msg "Check GPU job logs: tail -f $GPU_OUT"
+        else
+            log_msg "ERROR: Endpoint health check failed for LLM_BASE_URL=${LLM_BASE_URL:-<unset>}"
+        fi
         exit 1
     fi
     log_info "Endpoint is healthy: ${LLM_BASE_URL}"
@@ -380,10 +434,12 @@ if [[ "$MODE" == "full" ]]; then
         log_msg "  export DIALECTIC_AGENT_CMD='your-headless-agent-command'"
         log_msg "  bash hpc/run_pipeline.sh --full --agent-cmd 'your-headless-agent-command'"
     fi
+    log_info "FULL mode setup finished (endpoint + health OK). GPU log: $GPU_OUT (and .err for Ollama stderr)."
 fi
 
 if [[ "$NO_TAIL" -eq 1 ]]; then
     log_msg "Skipping tail (--no-tail). Watch: tail -f $OVERVIEW_LOG"
+    log_info "Orchestrator exiting successfully; Slurm jobs and monitor may still be running."
     exit 0
 fi
 

@@ -45,4 +45,4 @@ patent/
 # OMC runtime state
 .omc/
 RESEARCH_BRIEF.md
-logs/pipeline_overview/*
+logs/

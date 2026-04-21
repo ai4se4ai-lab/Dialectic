@@ -83,6 +83,12 @@ echo "[dialectic] ollama serve PID=$OLLAMA_PID"
 echo "[dialectic] Waiting for Ollama to become ready …"
 READY=0
 for i in $(seq 1 60); do
+    # Primary health probe: native Ollama endpoint (available across versions)
+    if curl -sf "http://127.0.0.1:${OLLAMA_BIND_PORT}/api/tags" >/dev/null 2>&1; then
+        READY=1
+        break
+    fi
+    # Fallback probe: OpenAI-compatible endpoint (newer Ollama builds)
     if curl -sf "http://127.0.0.1:${OLLAMA_BIND_PORT}/v1/models" >/dev/null 2>&1; then
         READY=1
         break
@@ -91,16 +97,47 @@ for i in $(seq 1 60); do
 done
 
 if [[ $READY -eq 0 ]]; then
-    echo "[dialectic] ERROR: Ollama did not become ready within 5 minutes." >&2
+    echo "[dialectic] ERROR: Ollama did not become ready within 5 minutes."
     kill "$OLLAMA_PID" 2>/dev/null || true
     exit 1
 fi
 echo "[dialectic] Ollama is ready."
 
-# --- Pull model (skip if already cached) --------------------
-echo "[dialectic] Pulling model: $OLLAMA_MODEL"
-ollama pull "$OLLAMA_MODEL"
-echo "[dialectic] Model ready."
+# --- Pull model (optional; compute nodes often cannot reach the public registry) ---
+# Set OLLAMA_SKIP_PULL=1 in .env if the model is already under ~/.ollama or shared cache.
+if [[ "${OLLAMA_SKIP_PULL:-0}" == "1" ]]; then
+    echo "[dialectic] OLLAMA_SKIP_PULL=1: skipping ollama pull."
+else
+    echo "[dialectic] Pulling model: $OLLAMA_MODEL"
+    set +e
+    # Merge pull output to stdout so Slurm .out (not only .err) shows registry errors and reason for exit.
+    ollama pull "$OLLAMA_MODEL" 2>&1
+    PULL_RC=$?
+    set -e
+    if [[ $PULL_RC -ne 0 ]]; then
+        echo "[dialectic] WARN: ollama pull failed (exit $PULL_RC). Checking for a local copy of the model…"
+        found=0
+        while read -r name _; do
+            [[ -z "$name" ]] && continue
+            if [[ "$name" == "$OLLAMA_MODEL" || "$name" == "${OLLAMA_MODEL}:"* ]]; then
+                found=1
+                break
+            fi
+        done < <(ollama list 2>/dev/null | awk 'NR>1 {print $1}')
+        if [[ $found -eq 1 ]]; then
+            echo "[dialectic] Model is present locally; continuing."
+        else
+            echo "[dialectic] ERROR: Model not available after failed pull."
+            echo "[dialectic] Typical causes: registry 401 (no outbound auth), firewall, or offline nodes."
+            echo "[dialectic] Fix: pre-pull on a login node with internet, sync ~/.ollama (or set OLLAMA_MODEL to an existing tag), or set OLLAMA_SKIP_PULL=1 when the model is already cached."
+            echo "[dialectic] Slurm: full Ollama stderr is also in dialectic-ollama_<jobid>.err — check both .out and .err if unsure."
+            kill "$OLLAMA_PID" 2>/dev/null || true
+            exit 1
+        fi
+    else
+        echo "[dialectic] Model ready."
+    fi
+fi
 
 # --- Write endpoint discovery file --------------------------
 GPU_HOST="$(hostname -f)"
@@ -118,23 +155,24 @@ echo "[dialectic] Endpoint file written: $ENDPOINT_FILE"
 echo "[dialectic] LLM_BASE_URL=http://${GPU_HOST}:${OLLAMA_BIND_PORT}/v1"
 
 # --- Smoke test (optional — remove if startup time is critical) ---
+# Use native /api/chat for compatibility with both old/new Ollama releases.
 SMOKE=$(python3 - <<'PYEOF'
 import os, sys, json
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(".")), ""))
 # Use stdlib urllib to avoid needing httpx on the GPU node at this point
 import urllib.request, urllib.error
-url = f"http://127.0.0.1:{os.environ.get('OLLAMA_BIND_PORT','11434')}/v1/chat/completions"
+url = f"http://127.0.0.1:{os.environ.get('OLLAMA_BIND_PORT','11434')}/api/chat"
 payload = json.dumps({
     "model": os.environ["OLLAMA_MODEL"],
     "messages": [{"role": "user", "content": "Reply with OK only."}],
-    "max_tokens": 8
+    "stream": False
 }).encode()
 req = urllib.request.Request(url, data=payload,
                               headers={"Content-Type": "application/json"})
 try:
     with urllib.request.urlopen(req, timeout=60) as r:
         data = json.loads(r.read())
-        print(data["choices"][0]["message"]["content"].strip())
+        print(data["message"]["content"].strip())
 except Exception as e:
     print(f"smoke-test-error: {e}", file=sys.stderr)
     sys.exit(1)
