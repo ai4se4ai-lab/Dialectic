@@ -1,22 +1,22 @@
-"""
-Helper module that extracts testable functions from feishu-bridge/server.py
-without requiring lark-oapi to be installed or real Feishu credentials.
+"""Test support for the feishu-bridge MCP server.
 
-Only the pure-logic pieces (reply store management, HTTP handler helpers)
-are reproduced here so tests can import them cleanly.
+Extracts testable pure-logic functions from mcp-servers/feishu-bridge/server.py
+without requiring lark-oapi to be installed or real Feishu credentials.
 """
+
+from __future__ import annotations
 
 import json
 import threading
 
-# --- Reply Store (mirrors server.py) ---
-reply_store = {}
+# --- Reply Store (mirrors server.py) ------------------------------------
+reply_store: dict[str, str | None] = {}
 reply_lock = threading.Lock()
-reply_events = {}
+reply_events: dict[str, threading.Event] = {}
 
 
-def receive_reply(message_id: str, text: str):
-    """Called when a user replies. Sets the event so poll_reply can return."""
+def receive_reply(message_id: str, text: str) -> None:
+    """Record a user reply and unblock any waiting poll_reply call."""
     with reply_lock:
         if message_id in reply_store:
             reply_store[message_id] = text
@@ -39,18 +39,17 @@ def poll_reply(message_id: str, timeout: int = 300) -> dict:
 
     if got_reply and reply:
         return {"reply": reply}
-    else:
-        return {"timeout": True}
+    return {"timeout": True}
 
 
-def register_message(message_id: str):
+def register_message(message_id: str) -> None:
     """Register a message_id so poll_reply can wait for its reply."""
     with reply_lock:
         reply_events[message_id] = threading.Event()
         reply_store[message_id] = None
 
 
-def reset_store():
+def reset_store() -> None:
     """Clear the reply store between tests."""
     with reply_lock:
         reply_store.clear()
@@ -58,7 +57,7 @@ def reset_store():
 
 
 def build_card_payload(title: str, body: str, color: str = "blue") -> dict:
-    """Reproduce the card JSON structure from send_card()."""
+    """Build the Feishu card JSON structure (mirrors send_card in server.py)."""
     return {
         "header": {
             "title": {"tag": "plain_text", "content": title},
@@ -70,9 +69,9 @@ def build_card_payload(title: str, body: str, color: str = "blue") -> dict:
     }
 
 
-def parse_query_string(path: str) -> dict:
+def parse_query_string(path: str) -> dict[str, str]:
     """Parse query parameters from a URL path, as done in BridgeHandler.do_GET."""
-    params = {}
+    params: dict[str, str] = {}
     if "?" in path:
         query = path.split("?", 1)[1]
         for pair in query.split("&"):

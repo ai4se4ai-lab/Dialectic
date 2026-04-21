@@ -1,0 +1,8 @@
+# Root requirements — used by tests and tools (not MCP servers).
+# Each mcp-server has its own requirements.txt for its runtime deps.
+
+# HTTP client used by llm-chat and minimax-chat
+httpx>=0.27,<1.0
+
+# Test runner — also supports unittest discovery
+pytest>=8.0,<9.0

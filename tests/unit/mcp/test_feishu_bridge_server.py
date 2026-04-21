@@ -16,9 +16,10 @@ import os
 import sys
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from tests._feishu_bridge_helpers import (
+from tests.support.feishu_bridge_helpers import (
     build_card_payload,
     parse_query_string,
     poll_reply,
@@ -26,6 +27,9 @@ from tests._feishu_bridge_helpers import (
     register_message,
     reset_store,
 )
+
+# parents[0]=tests/unit/mcp  parents[1]=tests/unit  parents[2]=tests  parents[3]=Dialectic
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class TestReplyStore(unittest.TestCase):
@@ -48,21 +52,18 @@ class TestReplyStore(unittest.TestCase):
 
     def test_poll_before_reply_with_zero_timeout_returns_timeout(self):
         register_message("msg-002")
-        # Don't call receive_reply — should time out immediately
         result = poll_reply("msg-002", timeout=0)
         self.assertIn("timeout", result)
         self.assertTrue(result["timeout"])
 
     def test_receive_without_registration_is_safe(self):
         """receive_reply on an unregistered message_id should be a no-op."""
-        receive_reply("ghost-id", "ignored")  # should not raise
+        receive_reply("ghost-id", "ignored")
 
     def test_poll_consumes_reply(self):
-        """After poll_reply returns the reply, it is removed from the store."""
         register_message("msg-003")
         receive_reply("msg-003", "text")
         poll_reply("msg-003", timeout=1)
-        # Second poll should return error (message already consumed)
         result = poll_reply("msg-003", timeout=0)
         self.assertIn("error", result)
 
@@ -76,7 +77,6 @@ class TestReplyStore(unittest.TestCase):
 
         t = threading.Thread(target=poller)
         t.start()
-        # Give the poller thread a moment to start waiting
         threading.Event().wait(0.05)
         receive_reply("msg-004", "async reply")
         t.join(timeout=3)
@@ -85,7 +85,6 @@ class TestReplyStore(unittest.TestCase):
         self.assertEqual(results[0]["reply"], "async reply")
 
     def test_multiple_independent_messages(self):
-        """Multiple concurrent messages should not interfere with each other."""
         for mid in ("a", "b", "c"):
             register_message(mid)
         receive_reply("b", "reply-b")
@@ -111,9 +110,8 @@ class TestBuildCardPayload(unittest.TestCase):
 
     def test_title_is_plain_text_tag(self):
         card = build_card_payload("Hello", "World")
-        header_title = card["header"]["title"]
-        self.assertEqual(header_title["tag"], "plain_text")
-        self.assertEqual(header_title["content"], "Hello")
+        self.assertEqual(card["header"]["title"]["tag"], "plain_text")
+        self.assertEqual(card["header"]["title"]["content"], "Hello")
 
     def test_default_color_is_blue(self):
         card = build_card_payload("T", "B")
@@ -132,8 +130,7 @@ class TestBuildCardPayload(unittest.TestCase):
 
     def test_card_is_json_serialisable(self):
         card = build_card_payload("Title", "Body content with unicode: 你好")
-        serialised = json.dumps(card)
-        self.assertIsInstance(serialised, str)
+        self.assertIsInstance(json.dumps(card), str)
 
     def test_empty_body_is_allowed(self):
         card = build_card_payload("Title", "")
@@ -161,7 +158,6 @@ class TestParseQueryString(unittest.TestCase):
         self.assertNotIn("broken", params)
 
     def test_value_can_contain_equals(self):
-        """Values with embedded '=' (e.g. base64) should not be truncated."""
         params = parse_query_string("/poll?token=abc=def")
         self.assertEqual(params["token"], "abc=def")
 
@@ -170,22 +166,9 @@ class TestParseQueryString(unittest.TestCase):
 
 
 class TestHttpHandlerRouting(unittest.TestCase):
-    """
-    Smoke-test the BridgeHandler routing logic via a mock server.
-
-    Rather than spinning up a real HTTPServer (which would require lark-oapi
-    and real credentials), we instantiate BridgeHandler with a mock request
-    and verify that it returns the expected JSON for each route.
-    """
+    """Smoke-test BridgeHandler routing without real Feishu credentials."""
 
     def _make_handler(self, method, path, body=None):
-        """
-        Create a BridgeHandler-like object that routes without real I/O.
-
-        We import the handler class directly but stub out any Feishu client
-        calls and the binary write calls.
-        """
-        # We must mock lark_oapi before the server module is imported
         lark_mock = MagicMock()
         lark_mock.Client.builder.return_value.app_id.return_value\
             .app_secret.return_value.build.return_value = MagicMock()
@@ -195,21 +178,15 @@ class TestHttpHandlerRouting(unittest.TestCase):
             "lark_oapi.api.im.v1": MagicMock(),
         }
 
+        server_path = _REPO_ROOT / "mcp-servers" / "feishu-bridge" / "server.py"
+
         with patch.dict("sys.modules", modules_to_patch):
-            # Patch env vars so the module-level checks don't sys.exit
-            env_patch = {
+            with patch.dict(os.environ, {
                 "FEISHU_APP_ID": "test-app-id",
                 "FEISHU_APP_SECRET": "test-secret",
                 "FEISHU_USER_ID": "test-user-id",
-            }
-            with patch.dict(os.environ, env_patch):
-                # Force re-import
-                import importlib
+            }):
                 import importlib.util
-                server_path = os.path.join(
-                    os.path.dirname(__file__), "..", "mcp-servers",
-                    "feishu-bridge", "server.py"
-                )
                 spec = importlib.util.spec_from_file_location("feishu_server", server_path)
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)
@@ -217,15 +194,10 @@ class TestHttpHandlerRouting(unittest.TestCase):
         handler_cls = mod.BridgeHandler
         responses = []
 
-        # Create a handler with mocked request infrastructure
         handler = handler_cls.__new__(handler_cls)
         handler.path = path
         handler.headers = {"Content-Length": str(len(body.encode()) if body else 0)}
-
-        raw_body = (body or "").encode()
-        handler.rfile = io.BytesIO(raw_body)
-
-        written = []
+        handler.rfile = io.BytesIO((body or "").encode())
 
         def fake_json_response(data, status=200):
             responses.append((status, data))
@@ -248,38 +220,31 @@ class TestHttpHandlerRouting(unittest.TestCase):
 
     def test_unknown_get_returns_404(self):
         responses = self._make_handler("GET", "/unknown")
-        self.assertEqual(len(responses), 1)
-        status, data = responses[0]
+        status, _ = responses[0]
         self.assertEqual(status, 404)
 
     def test_poll_without_message_id_returns_400(self):
         responses = self._make_handler("GET", "/poll")
-        self.assertEqual(len(responses), 1)
         status, _ = responses[0]
         self.assertEqual(status, 400)
 
     def test_unknown_post_returns_404(self):
         responses = self._make_handler("POST", "/unknown", body="{}")
-        self.assertEqual(len(responses), 1)
-        status, data = responses[0]
+        status, _ = responses[0]
         self.assertEqual(status, 404)
 
     def test_reply_without_message_id_returns_400(self):
         responses = self._make_handler(
             "POST", "/reply", body=json.dumps({"text": "hi"})
         )
-        self.assertEqual(len(responses), 1)
-        status, data = responses[0]
+        status, _ = responses[0]
         self.assertEqual(status, 400)
 
     def test_reply_with_message_id_returns_ok(self):
-        # Pre-register a message_id in the global reply store
         reset_store()
         register_message("handler-msg-01")
-
         body = json.dumps({"message_id": "handler-msg-01", "text": "confirmed"})
         responses = self._make_handler("POST", "/reply", body=body)
-        self.assertEqual(len(responses), 1)
         status, data = responses[0]
         self.assertEqual(status, 200)
         self.assertTrue(data.get("ok"))

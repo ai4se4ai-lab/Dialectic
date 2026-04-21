@@ -181,6 +181,20 @@ Two outputs: `PASTE_READY.txt` (exact char count, paste to venue) + `REBUTTAL_DR
 
 </details>
 
+## 🖥️ HPC / Compute Canada (Slurm + Ollama)
+
+Running Dialectic on an Alliance Canada cluster? A GPU node serves an
+open-source model via Ollama; a CPU job or login session generates research
+outputs through the same OpenAI-compatible interface.
+
+**→ See [`docs/hpc/README.md`](docs/hpc/README.md) for the full guide.**
+
+Quick overview: set `OLLAMA_MODEL` and `DIALECTIC_ENDPOINT_DIR` in `.env`,
+submit `hpc/slurm/ollama-serve.slurm` (GPU), then submit
+`hpc/slurm/research-worker.slurm` with `--dependency=after:<GPU_JOBID>`.
+
+---
+
 ## 🚀 Quick Start
 
 ```bash
