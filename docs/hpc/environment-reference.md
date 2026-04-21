@@ -54,6 +54,8 @@ Coordination variables specific to the two-node Dialectic setup.
 | `DIALECTIC_ENDPOINT_DIR` | `$SLURM_SUBMIT_DIR` | Directory on shared storage where the GPU job writes `llm_endpoint.env`. The worker job reads from the same path. Must be accessible from both nodes. |
 | `DIALECTIC_PROMPT` | _(built-in default)_ | Prompt text passed to `tools/llm_complete.py` when running `research-worker.slurm`. Override before submitting: `export DIALECTIC_PROMPT="..."` |
 | `DIALECTIC_OUTPUT_FILE` | `$SLURM_SUBMIT_DIR/research_output_<JOBID>.md` | Path where the worker writes the Markdown research output. |
+| `DIALECTIC_AGENT_CMD` | _(empty)_ | Optional headless agent command used by `hpc/run_pipeline.sh --full` to trigger the skills pipeline automatically after Ollama is ready. If unset, `--full` prints a manual handoff command instead. |
+| `DIALECTIC_ENDPOINT_WAIT_SEC` | `3600` | Timeout (seconds) for `hpc/run_pipeline.sh --full` while waiting for `llm_endpoint.env` and endpoint health. Also configurable with `--wait-endpoint-sec`. |
 
 ## The endpoint file (`llm_endpoint.env`)
 

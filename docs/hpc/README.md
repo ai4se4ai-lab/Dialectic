@@ -59,6 +59,24 @@ OpenAI-compatible interface the llm-chat MCP server already uses.
    ```
    Logs: `logs/pipeline_overview/pipeline_*.log`, job IDs in `logs/pipeline_overview/job_ids_*.txt`.
 
+   **Option A2 — unified mode (`--full`)**
+   ```bash
+   # Infra + endpoint readiness + research pipeline handoff
+   bash hpc/run_pipeline.sh --full
+   ```
+   In `--full` mode:
+   - the script submits the Ollama GPU job,
+   - waits for `llm_endpoint.env` and endpoint health,
+   - then either:
+     - runs `DIALECTIC_AGENT_CMD` (if configured), or
+     - prints the exact manual `/research-pipeline` handoff command.
+   
+   Optional:
+   ```bash
+   bash hpc/run_pipeline.sh --full --wait-endpoint-sec 1800
+   bash hpc/run_pipeline.sh --full --agent-cmd "your-agent-cli '/research-pipeline \"topic\"'"
+   ```
+
    **Option B — manual `sbatch`:**
    ```bash
    # Edit hpc/slurm/ollama-serve.slurm: set --account, --partition
