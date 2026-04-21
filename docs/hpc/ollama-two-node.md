@@ -160,6 +160,7 @@ python tools/llm_complete.py --prompt "Hello from HPC!" --smoke
 
 | Symptom | Likely cause | Fix |
 |---------|-------------|-----|
+| `GPU job without specifying a GPU type` (sbatch) | Scheduler needs a concrete GPU kind, not `--gres=gpu:1` | Edit `hpc/slurm/ollama-serve.slurm`: set `#SBATCH --gres=gpu:<TYPE>:<COUNT>` using a type your site lists (e.g. `h100`, `a100`, `t4`, or a full name like `nvidia_h100_80gb_hbm3_1g.10gb`). |
 | `Ollama did not become ready within 5 minutes` | GPU node can't start (OOM, CUDA error) | Check `nvidia-smi` in job log; try smaller model |
 | `curl: connection refused` in worker | GPU node hostname not resolving | Verify `LLM_BASE_URL` in `llm_endpoint.env`; check cluster network |
 | Worker exits immediately with `Endpoint file not found` | GPU job not yet running | Add `--dependency=after:GPU_JOBID` or wait longer |

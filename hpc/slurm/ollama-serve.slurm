@@ -19,6 +19,13 @@
 
 # --- Resource directives (edit for your allocation) ----------
 # ============================================================
+#
+# GPU type is REQUIRED on many clusters: plain --gres=gpu:1 is rejected.
+# Replace h100 below with one of the types your site lists in sbatch errors,
+# e.g. h100, a100, t4, a5000, mi300a, or a full name like
+# nvidia_h100_80gb_hbm3_1g.10gb — match your local documentation exactly.
+#
+#SBATCH --gres=gpu:h100:1
 
 #SBATCH --job-name=dialectic-ollama
 #SBATCH --output=logs/slurm/dialectic-ollama_%j.out
@@ -28,7 +35,6 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
 #SBATCH --mem=128G
-#SBATCH --gres=gpu:2
 #SBATCH --account=def-mbabaei
 #SBATCH --mail-type=FAIL,END
 

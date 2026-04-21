@@ -9,8 +9,9 @@ OpenAI-compatible interface the llm-chat MCP server already uses.
 
 ## Contents
 
-| Document | Purpose |
-|----------|---------|
+| Document / script | Purpose |
+|-------------------|---------|
+| [`hpc/run_pipeline.sh`](../../hpc/run_pipeline.sh) | **One-command orchestration:** submits GPU + worker with `after:` dependency, writes timestamped logs under `logs/pipeline_overview/`, starts a background monitor, then `tail -f` the overview log |
 | [alliance-compute-canada.md](alliance-compute-canada.md) | Cluster-specific guidance: partitions, modules, shared filesystems, networking |
 | [ollama-two-node.md](ollama-two-node.md) | Step-by-step walkthrough: GPU job → endpoint file → worker job |
 | [environment-reference.md](environment-reference.md) | Full table of all `LLM_*`, `OLLAMA_*`, and `DIALECTIC_*` variables |
@@ -47,7 +48,18 @@ OpenAI-compatible interface the llm-chat MCP server already uses.
    # edit .env: set OLLAMA_MODEL and DIALECTIC_ENDPOINT_DIR
    ```
 
-2. **Submit the GPU job:**
+2. **Submit jobs (choose one):**
+
+   **Option A — orchestration script (recommended):**
+   ```bash
+   # Edit hpc/slurm/*.slurm and .env first
+   bash hpc/run_pipeline.sh
+   # Optional: bash hpc/run_pipeline.sh --no-tail
+   # Optional: bash hpc/run_pipeline.sh --interval 60
+   ```
+   Logs: `logs/pipeline_overview/pipeline_*.log`, job IDs in `logs/pipeline_overview/job_ids_*.txt`.
+
+   **Option B — manual `sbatch`:**
    ```bash
    # Edit hpc/slurm/ollama-serve.slurm: set --account, --partition
    sbatch hpc/slurm/ollama-serve.slurm
@@ -55,7 +67,7 @@ OpenAI-compatible interface the llm-chat MCP server already uses.
    GPU_JOB=<JOBID>
    ```
 
-3. **Submit the worker (depends on GPU job being RUNNING):**
+3. **Submit the worker (depends on GPU job being RUNNING) — skip if you used Option A:**
    ```bash
    # Edit hpc/slurm/research-worker.slurm: set --account, --partition
    sbatch --dependency=after:${GPU_JOB} hpc/slurm/research-worker.slurm
