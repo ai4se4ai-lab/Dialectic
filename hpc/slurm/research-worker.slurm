@@ -21,18 +21,30 @@
 
 # --- Resource directives (CPU only) -------------------------
 #SBATCH --job-name=dialectic-worker
-#SBATCH --account=YOUR_ALLOC
-#SBATCH --partition=YOUR_CPU_PARTITION   # e.g. compute, short
-#SBATCH --cpus-per-task=4
-#SBATCH --mem=8G
-#SBATCH --time=02:00:00
-#SBATCH --output=%x-%j.out
-#SBATCH --error=%x-%j.err
+#SBATCH --output=logs/slurm/dialectic-worker_%j.out
+#SBATCH --error=logs/slurm/dialectic-worker_%j.err
+#SBATCH --time=05:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=32768M
+#SBATCH --mail-type=END,FAIL
 # ============================================================
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Prefer SLURM_SUBMIT_DIR because Slurm often executes a copy from /var/spool
+# where BASH_SOURCE no longer points to your repository checkout.
+if [[ -n "${SLURM_SUBMIT_DIR:-}" ]] && [[ -f "${SLURM_SUBMIT_DIR}/tools/llm_complete.py" ]]; then
+    REPO_ROOT="${SLURM_SUBMIT_DIR}"
+else
+    REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+fi
+if [[ ! -f "${REPO_ROOT}/tools/llm_complete.py" ]]; then
+    echo "[dialectic] ERROR: tools/llm_complete.py not found under REPO_ROOT=${REPO_ROOT}" >&2
+    echo "[dialectic] Hint: submit from repo root so SLURM_SUBMIT_DIR points to this checkout." >&2
+    exit 1
+fi
 
 # --- Load .env from repo root --------------------------------
 if [[ -n "${DIALECTIC_ENV_FILE:-}" && -f "$DIALECTIC_ENV_FILE" ]]; then

@@ -46,3 +46,5 @@ patent/
 .omc/
 RESEARCH_BRIEF.md
 logs/
+research_output_*.md
+llm_endpoint.env
